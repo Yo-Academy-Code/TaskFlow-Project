@@ -1,34 +1,48 @@
-// --- 1. переключение ---
+// --- КОНФИГУРАЦИЯ ---
+const API_URL = 'http://127.0.0.1:8000/api';
+let currentUserId = localStorage.getItem('taskflow_user_id') || null;
+
+// --- ПЕРЕКЛЮЧЕНИЕ ВКЛАДОК ---
 const navButtons = document.querySelectorAll('.nav-btn');
 const tabSections = document.querySelectorAll('.tab-section');
 
 navButtons.forEach(btn => {
     btn.addEventListener('click', () => {
         const targetTab = btn.dataset.tab;
-
         navButtons.forEach(b => b.classList.remove('active'));
         tabSections.forEach(sec => sec.classList.remove('active'));
-
         btn.classList.add('active');
         document.getElementById(`tab-${targetTab}`).classList.add('active');
-
+        
         if (targetTab === 'progress') {
             updateProgress();
         }
     });
 });
 
-// --- данные ---
-let tasks = JSON.parse(localStorage.getItem('taskflow_tasks')) || [];
-let habits = JSON.parse(localStorage.getItem('taskflow_habits')) || [];
+// --- ДАННЫЕ (ЗАГРУЗКА С СЕРВЕРА) ---
+let tasks = [];
+let habits = [];
 
-function saveData() {
-    localStorage.setItem('taskflow_tasks', JSON.stringify(tasks));
-    localStorage.setItem('taskflow_habits', JSON.stringify(habits));
-    updateProgress();
+async function loadData() {
+    if (!currentUserId) return; 
+    
+    try {
+        const tasksRes = await fetch(`${API_URL}/tasks/${currentUserId}`);
+        const habitsRes = await fetch(`${API_URL}/habits/${currentUserId}`);
+        
+        if (tasksRes.ok) tasks = await tasksRes.json();
+        if (habitsRes.ok) habits = await habitsRes.json();
+        
+        renderTasks();
+        renderHabits();
+        updateProgress();
+    } catch (error) {
+        console.error("Ошибка загрузки данных с сервера:", error);
+    }
 }
 
-// --- фильтр даты ---
+// --- ФИЛЬТР ДАТЫ И ЗАДАЧИ ---
 const taskForm = document.getElementById('task-form');
 const taskInput = document.getElementById('task-input');
 const taskDateInput = document.getElementById('task-date');
@@ -40,8 +54,14 @@ taskDateInput.valueAsDate = new Date();
 
 function renderTasks() {
     taskList.innerHTML = '';
-    const selectedFilterDate = filterDateInput.value;
+    
+    // Если пользователь не вошел, показываем заглушку
+    if (!currentUserId) {
+        taskList.innerHTML = '<li style="color: var(--text-muted); justify-content: center;">Войдите, чтобы увидеть свои задачи</li>';
+        return;
+    }
 
+    const selectedFilterDate = filterDateInput.value;
     const filteredTasks = selectedFilterDate
         ? tasks.filter(t => t.date === selectedFilterDate)
         : tasks;
@@ -67,28 +87,54 @@ function renderTasks() {
     });
 }
 
-taskForm.addEventListener('submit', e => {
+taskForm.addEventListener('submit', async e => {
     e.preventDefault();
+    if (!currentUserId) return alert("Сначала войдите в систему!");
+    
     const text = taskInput.value.trim();
     const date = taskDateInput.value;
     if (!text || !date) return;
 
-    tasks.push({ id: Date.now(), text, date, done: false });
-    taskInput.value = '';
-    saveData();
-    renderTasks();
+    try {
+        const res = await fetch(`${API_URL}/tasks/${currentUserId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, date, done: false })
+        });
+        if (res.ok) {
+            const newTask = await res.json();
+            tasks.push(newTask);
+            taskInput.value = '';
+            renderTasks();
+            updateProgress();
+        }
+    } catch (e) { console.error(e); }
 });
 
-window.toggleTask = function(id) {
-    tasks = tasks.map(t => t.id === id ? { ...t, done: !t.done } : t);
-    saveData();
-    renderTasks();
+window.toggleTask = async function(id) {
+    const task = tasks.find(t => t.id === id);
+    if (!task) return;
+    
+    try {
+        await fetch(`${API_URL}/tasks/${currentUserId}/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...task, done: !task.done })
+        });
+        task.done = !task.done;
+        renderTasks();
+        updateProgress();
+    } catch (e) { console.error(e); }
 };
 
-window.deleteTask = function(id) {
-    tasks = tasks.filter(t => t.id !== id);
-    saveData();
-    renderTasks();
+window.deleteTask = async function(id) {
+    if (!confirm("Удалить задачу?")) return;
+    try {
+        await fetch(`${API_URL}/tasks/${currentUserId}/${id}`, { method: 'DELETE' });
+        tasks = tasks.filter(t => t.id !== id);
+        renderTasks();
+        updateProgress();
+    } catch (e) { console.error(e); }
 };
 
 filterDateInput.addEventListener('change', renderTasks);
@@ -97,13 +143,19 @@ clearFilterBtn.addEventListener('click', () => {
     renderTasks();
 });
 
-// --- привычки ---
+// --- ПРИВЫЧКИ ---
 const habitForm = document.getElementById('habit-form');
 const habitInput = document.getElementById('habit-input');
 const habitList = document.getElementById('habit-list');
 
 function renderHabits() {
     habitList.innerHTML = '';
+
+    // Если пользователь не вошел, показываем заглушку
+    if (!currentUserId) {
+        habitList.innerHTML = '<li style="color: var(--text-muted); justify-content: center;">Войдите, чтобы увидеть свои привычки</li>';
+        return;
+    }
 
     if (habits.length === 0) {
         habitList.innerHTML = '<li style="color: var(--text-muted); justify-content: center;">Привычек пока нет</li>';
@@ -123,32 +175,57 @@ function renderHabits() {
     });
 }
 
-habitForm.addEventListener('submit', e => {
+habitForm.addEventListener('submit', async e => {
     e.preventDefault();
+    if (!currentUserId) return alert("Сначала войдите в систему!");
+    
     const text = habitInput.value.trim();
     if (!text) return;
 
-    habits.push({ id: Date.now(), text, done: false });
-    habitInput.value = '';
-    saveData();
-    renderHabits();
+    try {
+        const res = await fetch(`${API_URL}/habits/${currentUserId}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text, done: false })
+        });
+        if (res.ok) {
+            const newHabit = await res.json();
+            habits.push(newHabit);
+            habitInput.value = '';
+            renderHabits();
+            updateProgress();
+        }
+    } catch (e) { console.error(e); }
 });
 
-window.toggleHabit = function(id) {
-    habits = habits.map(h => h.id === id ? { ...h, done: !h.done } : h);
-    saveData();
-    renderHabits();
+window.toggleHabit = async function(id) {
+    const habit = habits.find(h => h.id === id);
+    if (!habit) return;
+    
+    try {
+        await fetch(`${API_URL}/habits/${currentUserId}/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...habit, done: !habit.done })
+        });
+        habit.done = !habit.done;
+        renderHabits();
+        updateProgress();
+    } catch (e) { console.error(e); }
 };
 
-window.deleteHabit = function(id) {
-    habits = habits.filter(h => h.id !== id);
-    saveData();
-    renderHabits();
+window.deleteHabit = async function(id) {
+    if (!confirm("Удалить привычку?")) return;
+    try {
+        await fetch(`${API_URL}/habits/${currentUserId}/${id}`, { method: 'DELETE' });
+        habits = habits.filter(h => h.id !== id);
+        renderHabits();
+        updateProgress();
+    } catch (e) { console.error(e); }
 };
 
-// --- прогресс---
+// --- ПРОГРЕСС ---
 function updateProgress() {
-    // Задачи
     const totalTasks = tasks.length;
     const doneTasks = tasks.filter(t => t.done).length;
     const taskPercent = totalTasks ? Math.round((doneTasks / totalTasks) * 100) : 0;
@@ -156,7 +233,6 @@ function updateProgress() {
     document.getElementById('tasks-stat-text').textContent = `${doneTasks} из ${totalTasks} (${taskPercent}%)`;
     document.getElementById('tasks-progress-bar').style.width = `${taskPercent}%`;
 
-    // привычки
     const totalHabits = habits.length;
     const doneHabits = habits.filter(h => h.done).length;
     const habitPercent = totalHabits ? Math.round((doneHabits / totalHabits) * 100) : 0;
@@ -165,7 +241,7 @@ function updateProgress() {
     document.getElementById('habits-progress-bar').style.width = `${habitPercent}%`;
 }
 
-// --- настройки ---
+// --- НАСТРОЙКИ И ТЕМА ---
 const themeToggleBtn = document.getElementById('theme-toggle');
 const resetDataBtn = document.getElementById('reset-data');
 
@@ -181,29 +257,86 @@ themeToggleBtn.addEventListener('click', () => {
     themeToggleBtn.textContent = isDark ? 'Включить светлую тему' : 'Включить тёмную тему';
 });
 
-resetDataBtn.addEventListener('click', () => {
+resetDataBtn.addEventListener('click', async () => {
+    if (!currentUserId) return;
     if (confirm('Точно удалить все задачи и привычки?')) {
-        tasks = [];
+        for (const t of tasks) await fetch(`${API_URL}/tasks/${currentUserId}/${t.id}`, { method: 'DELETE' });
+        for (const h of habits) await fetch(`${API_URL}/habits/${currentUserId}/${h.id}`, { method: 'DELETE' });
+        tasks = []; 
         habits = [];
-        saveData();
-        renderTasks();
-        renderHabits();
+        renderTasks(); 
+        renderHabits(); 
+        updateProgress();
     }
 });
 
-// Первый запуск при загрузке страницы
-renderTasks();
-renderHabits();
-updateProgress();
-
+// --- АВТОРИЗАЦИЯ И КНОПКА ВХОДА ---
 const dialog = document.getElementById('login-dialog');
+const authBtn = document.getElementById('auth-btn');
 
-document.getElementById('auth-btn').onclick = () => dialog.showModal();
+function updateAuthUI() {
+    if (currentUserId) {
+        authBtn.textContent = 'Выйти';
+        authBtn.onclick = () => {
+            localStorage.removeItem('taskflow_user_id');
+            location.reload();
+        };
+    } else {
+        authBtn.textContent = 'Войти';
+        authBtn.onclick = () => dialog.showModal();
+    }
+}
 
 document.getElementById('close-dialog').onclick = () => dialog.close();
 
-// сюда потом добавить отправку на сервер
-document.getElementById('login-form').onsubmit = (e) => {
+document.getElementById('login-form').onsubmit = async (e) => {
     e.preventDefault();
-    dialog.close();
+    const username = document.getElementById('login-input').value;
+    const password = document.getElementById('pass-input').value;
+
+    try {
+        let res = await fetch(`${API_URL}/auth/login`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password })
+        });
+
+        if (!res.ok) {
+            res = await fetch(`${API_URL}/auth/register`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+            if (!res.ok) throw new Error("Ошибка регистрации");
+            
+            res = await fetch(`${API_URL}/auth/login`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username, password })
+            });
+        }
+
+        const data = await res.json();
+        currentUserId = data.user_id;
+        localStorage.setItem('taskflow_user_id', currentUserId);
+        
+        dialog.close();
+        alert("Успешный вход!");
+        updateAuthUI();
+        loadData();
+        
+    } catch (error) {
+        alert("Ошибка: " + error.message);
+    }
 };
+
+// --- ПЕРВЫЙ ЗАПУСК ПРИ ЗАГРУЗКЕ СТРАНИЦЫ ---
+updateAuthUI();
+
+if (currentUserId) {
+    loadData();
+} else {
+    renderTasks(); // Они теперь покажут "Войдите, чтобы увидеть..."
+    renderHabits();
+    updateProgress();
+}
